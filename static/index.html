@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>NHI Platform</title>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --line:#2d333b; --fg:#e6edf3;
+          --dim:#8b949e; --accent:#4dabf7; --ok:#3fb950; --err:#f85149; }
+  * { box-sizing:border-box; }
+  body { background:var(--bg); color:var(--fg); margin:0; padding:2rem 1rem 6rem;
+         font:20px/1.5 -apple-system, "Segoe UI", sans-serif; }
+  main { max-width:720px; margin:0 auto; }
+  h1 { font-size:2.2rem; text-align:center; margin-bottom:2.5rem; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px;
+            padding:1.5rem; margin-bottom:2rem; transition:opacity .3s; }
+  section.locked { opacity:.35; pointer-events:none; }
+  h2 { margin:0 0 1rem; font-size:1.4rem; }
+  h2 .step { color:var(--accent); margin-right:.5rem; }
+  label { display:block; margin:.8rem 0 .3rem; color:var(--dim); font-size:1rem; }
+  input[type=email], input[type=password], input[type=text] {
+    width:100%; padding:.7rem; font-size:1.1rem; border-radius:8px;
+    border:1px solid var(--line); background:var(--bg); color:var(--fg); }
+  .checks { display:flex; gap:1.5rem; margin:.8rem 0; font-size:1.1rem; }
+  button { margin-top:1rem; padding:.8rem 1.6rem; font-size:1.1rem; border:0;
+           border-radius:8px; background:var(--accent); color:#04121f;
+           font-weight:700; cursor:pointer; }
+  button:disabled { opacity:.4; cursor:not-allowed; }
+  .out { margin-top:1rem; padding:1rem; border-radius:8px; background:var(--bg);
+         border:1px solid var(--line); font-family:ui-monospace, monospace;
+         font-size:1rem; white-space:pre-wrap; word-break:break-all; display:none; }
+  .out.show { display:block; }
+  .out.err { color:var(--err); border-color:var(--err); }
+  .once { color:var(--ok); }
+  .hint { color:var(--dim); font-size:.95rem; margin-top:.5rem; }
+  /* passport card */
+  #passport { display:none; margin-top:1rem; border:2px solid var(--accent);
+              border-radius:14px; padding:1.4rem; background:linear-gradient(160deg,#0d2036,#161b22); }
+  #passport.show { display:block; }
+  #passport .title { letter-spacing:.25em; color:var(--accent); font-size:.9rem; }
+  #passport .name { font-size:1.8rem; font-weight:800; margin:.3rem 0; }
+  #passport .row { color:var(--dim); font-size:1rem; margin:.2rem 0;
+                   font-family:ui-monospace, monospace; }
+  #ttl { font-size:2.4rem; font-weight:800; margin-top:.6rem;
+         font-variant-numeric:tabular-nums; }
+  #ttl.expired { color:var(--err); }
+</style>
+</head>
+<body>
+<main>
+  <h1>NHI Platform — Agent Identity Walkthrough</h1>
+
+  <section id="p1">
+    <h2><span class="step">1</span>Register a human account</h2>
+    <label>Email</label><input id="email" type="email" placeholder="you@example.com">
+    <label>Password (min 8 chars)</label><input id="password" type="password">
+    <button id="b1">Register</button>
+    <div id="o1" class="out"></div>
+    <p class="hint">Your API key is shown once. Only its hash is stored.</p>
+  </section>
+
+  <section id="p2" class="locked">
+    <h2><span class="step">2</span>Mint an agent identity</h2>
+    <label>Agent name</label><input id="aname" type="text" value="demo-agent">
+    <div class="checks">
+      <label><input type="checkbox" id="s_read" checked> read:tasks</label>
+      <label><input type="checkbox" id="s_write"> write:tasks</label>
+    </div>
+    <button id="b2">Create agent</button>
+    <div id="o2" class="out"></div>
+    <p class="hint">client_secret is shown once. Only its hash is stored.</p>
+  </section>
+
+  <section id="p3" class="locked">
+    <h2><span class="step">3</span>Issue credential</h2>
+    <button id="b3">Request token (POST /token)</button>
+    <div id="o3" class="out err"></div>
+    <div id="passport">
+      <div class="title">MACHINE PASSPORT · NHI PLATFORM</div>
+      <div class="name" id="pp_name"></div>
+      <div class="row" id="pp_cid"></div>
+      <div class="row" id="pp_scopes"></div>
+      <div id="ttl"></div>
+    </div>
+  </section>
+
+  <section id="p4" class="locked">
+    <h2><span class="step">4</span>Use it</h2>
+    <button id="b4l">List tasks</button>
+    <label>Task id</label><input id="tid" type="text" placeholder="task_...">
+    <button id="b4c">Complete task</button>
+    <div id="o4" class="out"></div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const S = {};   // user, agent, token — memory only
+
+async function call(path, opts) {
+  const res = await fetch(path, opts);
+  let body; try { body = await res.json(); } catch { body = null; }
+  return { ok: res.ok, status: res.status, body };
+}
+function show(el, text, isErr) {
+  el.textContent = text;
+  el.classList.add('show');
+  el.classList.toggle('err', !!isErr);
+}
+function unlock(id) { $(id).classList.remove('locked'); }
+const errText = r => `HTTP ${r.status} — ${(r.body && (r.body.detail || JSON.stringify(r.body))) || 'error'}`;
+
+$('b1').onclick = async () => {
+  const r = await call('/register', { method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ email:$('email').value, password:$('password').value }) });
+  if (!r.ok) return show($('o1'), errText(r), true);
+  S.user = r.body;
+  show($('o1'), `user id: ${r.body.id}\nAPI key (shown once):\n${r.body.api_key}`);
+  $('o1').classList.add('once');
+  unlock('p2');
+};
+
+$('b2').onclick = async () => {
+  const scopes = [];
+  if ($('s_read').checked) scopes.push('read:tasks');
+  if ($('s_write').checked) scopes.push('write:tasks');
+  const r = await call('/agents', { method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ owner_id:S.user.id, name:$('aname').value, scopes }) });
+  if (!r.ok) return show($('o2'), errText(r), true);
+  S.agent = r.body;
+  show($('o2'), `client_id: ${r.body.client_id}\nclient_secret (shown once):\n${r.body.client_secret}`);
+  unlock('p3');
+};
+
+let ttlTimer = null;
+$('b3').onclick = async () => {
+  const r = await call('/token', { method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body: JSON.stringify({ client_id:S.agent.client_id, client_secret:S.agent.client_secret }) });
+  if (!r.ok) return show($('o3'), errText(r), true);
+  $('o3').classList.remove('show');
+  S.token = r.body.access_token;
+  $('pp_name').textContent = S.agent.name;
+  $('pp_cid').textContent = S.agent.client_id;
+  $('pp_scopes').textContent = 'scopes: ' + (r.body.scope || '(none)');
+  $('passport').classList.add('show');
+  let left = r.body.expires_in;
+  clearInterval(ttlTimer);
+  const tick = () => {
+    if (left <= 0) { $('ttl').textContent = 'EXPIRED'; $('ttl').classList.add('expired');
+                     clearInterval(ttlTimer); return; }
+    $('ttl').textContent = `expires in ${Math.floor(left/60)}:${String(left%60).padStart(2,'0')}`;
+    $('ttl').classList.remove('expired'); left--;
+  };
+  tick(); ttlTimer = setInterval(tick, 1000);
+  unlock('p4');
+};
+
+async function taskCall(path, opts={}) {
+  opts.headers = Object.assign({ Authorization:'Bearer ' + S.token }, opts.headers);
+  const r = await call(path, opts);
+  if (!r.ok) return show($('o4'), errText(r), true);
+  show($('o4'), JSON.stringify(r.body, null, 2));
+}
+$('b4l').onclick = () => taskCall('/tasks');
+$('b4c').onclick = () => {
+  const id = $('tid').value.trim();
+  if (!id) return show($('o4'), 'enter a task id first', true);
+  taskCall(`/tasks/${encodeURIComponent(id)}/complete`, { method:'POST' });
+};
+</script>
+</body>
+</html>
